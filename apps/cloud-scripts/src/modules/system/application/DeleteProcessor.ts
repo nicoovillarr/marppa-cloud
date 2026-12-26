@@ -29,11 +29,11 @@ export class DeleteProcessor implements OnModuleInit, OnModuleDestroy {
             AND udt_name = 'ResourceStatus'
         `);
 
-        const tablesToCheck = rows.map((row) => row.table_name);
-
         const seconds = Math.floor(this.intervalMs / 1000);
 
-        for (const table of tablesToCheck) {
+        await this.purge('Transponder', () => this.purgeOrphanTransponders(seconds));
+
+        for (const { table_name: table } of rows) {
           if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
             this.logger.warn(
               `[DeleteProcessor] Skipping unexpected table name: "${table}"`,
@@ -45,11 +45,7 @@ export class DeleteProcessor implements OnModuleInit, OnModuleDestroy {
             `[DeleteProcessor] Cleaning DELETED rows from "${table}"`,
           );
 
-          await this.prisma.$executeRaw`
-            DELETE FROM ${Prisma.raw(`"${table}"`)}
-            WHERE "status" = ${ResourceStatus.DELETED}::"ResourceStatus"
-              AND "updatedAt" < (NOW() AT TIME ZONE 'UTC') - (${seconds} * INTERVAL '1 SECOND')
-          `;
+          await this.purge(table, () => this.purgeDeletedRows(table, seconds));
         }
       } catch (err) {
         this.logger.error(
@@ -71,5 +67,33 @@ export class DeleteProcessor implements OnModuleInit, OnModuleDestroy {
       clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  private async purge(table: string, remove: () => Promise<number>): Promise<void> {
+    try {
+      await remove();
+    } catch (err) {
+      this.logger.error(
+        `[DeleteProcessor] Could not clean "${table}": ${String(err)}`,
+      );
+    }
+  }
+
+  private purgeOrphanTransponders(seconds: number): Promise<number> {
+    return this.prisma.$executeRaw`
+      DELETE FROM "Transponder"
+      USING "Portal"
+      WHERE "Transponder"."portalId" = "Portal"."id"
+        AND "Portal"."status" = ${ResourceStatus.DELETED}::"ResourceStatus"
+        AND "Portal"."updatedAt" < (NOW() AT TIME ZONE 'UTC') - (${seconds} * INTERVAL '1 SECOND')
+    `;
+  }
+
+  private purgeDeletedRows(table: string, seconds: number): Promise<number> {
+    return this.prisma.$executeRaw`
+      DELETE FROM ${Prisma.raw(`"${table}"`)}
+      WHERE "status" = ${ResourceStatus.DELETED}::"ResourceStatus"
+        AND "updatedAt" < (NOW() AT TIME ZONE 'UTC') - (${seconds} * INTERVAL '1 SECOND')
+    `;
   }
 }
