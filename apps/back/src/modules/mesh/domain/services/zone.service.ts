@@ -146,7 +146,11 @@ export class ZoneService {
       throw new Error('Zone has assigned nodes and cannot be deleted');
     }
 
-    const deletable = [ResourceStatus.ACTIVE, ResourceStatus.FAILED];
+    const deletable = [
+      ResourceStatus.ACTIVE,
+      ResourceStatus.INACTIVE,
+      ResourceStatus.FAILED,
+    ];
     if (!deletable.includes(data.zone.status)) {
       throw new Error(
         `Zone must be ${deletable.join(' or ')} to be deleted (is ${data.zone.status})`,

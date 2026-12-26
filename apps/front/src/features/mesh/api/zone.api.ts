@@ -20,6 +20,10 @@ export const zoneApi = {
         return fetcher<ZoneWithNodes>(`${baseUrl}/${id}`, 'PUT', data);
     },
 
+    delete(id: string): Promise<void> {
+        return fetcher<void>(`${baseUrl}/${id}`, 'DELETE');
+    },
+
     stop(id: string): Promise<void> {
         return fetcher<void>(`${baseUrl}/${id}/stop`, 'POST');
     },

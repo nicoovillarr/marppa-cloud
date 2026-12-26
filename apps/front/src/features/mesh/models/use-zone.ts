@@ -115,6 +115,21 @@ export const useZone = () => {
         }
     }, [setIsLoading, setError, setZones]);
 
+    const deleteZone = useCallback(async (id: string): Promise<boolean> => {
+        setIsLoading(true);
+        setError(null);
+
+        try {
+            await zoneApi.delete(id);
+            return true;
+        } catch (error) {
+            setError(toErrorMessage(error));
+            return false;
+        } finally {
+            setIsLoading(false);
+        }
+    }, [setIsLoading, setError]);
+
     const stopZone = useCallback(async (id: string): Promise<boolean> => {
         setIsLoading(true);
         setError(null);
@@ -154,6 +169,7 @@ export const useZone = () => {
         validateZone,
         createZone,
         updateZone,
+        deleteZone,
         stopZone,
         startZone,
     }

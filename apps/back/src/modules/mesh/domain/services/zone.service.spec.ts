@@ -252,7 +252,33 @@ describe('ZoneService', () => {
       expect(repository.update).not.toHaveBeenCalled();
     });
 
-    it('should refuse to delete a zone that is not ACTIVE or FAILED', async () => {
+    it('should queue a stopped zone for deletion', async () => {
+      mockZoneRepository.findByIdWithNodes.mockResolvedValue({
+        zone: mockZoneEntity.clone({ status: ResourceStatus.INACTIVE }),
+        nodes: [],
+      } as unknown as ZoneWithNodesModel);
+      mockZoneRepository.update.mockResolvedValue(mockZoneEntity);
+
+      await service.delete('z-000001');
+
+      expect(repository.update).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ResourceStatus.QUEUED }),
+      );
+    });
+
+    it('should refuse to delete a stopped zone that still has nodes', async () => {
+      mockZoneRepository.findByIdWithNodes.mockResolvedValue({
+        zone: mockZoneEntity.clone({ status: ResourceStatus.INACTIVE }),
+        nodes: [{ id: 'n-000001' }],
+      } as unknown as ZoneWithNodesModel);
+
+      await expect(service.delete('z-000001')).rejects.toThrow(
+        'Zone has assigned nodes',
+      );
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('should refuse to delete a zone that is mid-transition', async () => {
       mockZoneRepository.findByIdWithNodes.mockResolvedValue({
         zone: mockZoneEntity.clone({ status: ResourceStatus.PROVISIONING }),
         nodes: [],
