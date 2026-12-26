@@ -12,6 +12,10 @@ export class StubMeshService extends MeshService {
     console.log('[STUB] restartServices');
   }
 
+  public async ensureDhcpRunning(): Promise<void> {
+    console.log('[STUB] ensureDhcpRunning');
+  }
+
   public async createZone(cidr: string, bridgeName: string, gatewayIp: string | null): Promise<void> {
     console.log(`[STUB] createZone: cidr=${cidr} bridge=${bridgeName} gateway=${gatewayIp}`);
   }

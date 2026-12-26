@@ -5,12 +5,16 @@ import {
 } from '@/libs/Container';
 import { LoggerService } from '@/shared/infrastructure/services/LoggerService';
 import { HostPreflightService } from '@/system/infrastructure/services/HostPreflightService';
+import { HostShutdownService } from '@/system/application/HostShutdownService';
+import { sleep } from '@/libs/sleep';
 import { configDotenv } from 'dotenv';
 
 interface LifecycleModule {
   start?(): Promise<void> | void;
   stop?(): Promise<void> | void;
 }
+
+const DRAIN_TIMEOUT_MS = 30_000;
 
 const NODE_ENV = process.env.NODE_ENV ?? 'development';
 
@@ -47,13 +51,11 @@ async function main(): Promise<void> {
 
   logger.info('[Main] Infrastructure event worker is running.');
 
-  let shuttingDown = false;
-  const shutdown = async (signal: string) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
+  const hostShutdown = container.resolve<HostShutdownService>(
+    AppContainer.tokenKey(HostShutdownService),
+  );
 
-    logger.info(`[Main] Received ${signal}. Shutting down...`);
-
+  const drain = async () => {
     for (const mod of [...lifecycle].reverse()) {
       await mod.stop?.();
     }
@@ -61,6 +63,23 @@ async function main(): Promise<void> {
     for (const provider of [...lifecycleProviders].reverse()) {
       if (isOnModuleDestroy(provider)) await provider.onModuleDestroy();
     }
+  };
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    logger.info(`[Main] Received ${signal}. Shutting down...`);
+
+    const hostStopping = await hostShutdown.isHostStopping();
+
+    await Promise.race([
+      drain().catch((err) => logger.error(`[Main] Drain failed: ${String(err)}`)),
+      sleep(DRAIN_TIMEOUT_MS),
+    ]);
+
+    if (hostStopping) await hostShutdown.stopGuests();
 
     logger.info('[Main] Shutdown complete.');
 

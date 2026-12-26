@@ -1,7 +1,7 @@
 [Unit]
 Description=Marppa Cloud Scripts (infrastructure event worker + WS server)
-After=network-online.target libvirtd.socket systemd-networkd.service
-Wants=network-online.target libvirtd.socket
+After=network-online.target systemd-networkd.service libvirtd.socket libvirtd.service libvirt-guests.service virt-guest-shutdown.target docker.service
+Wants=network-online.target libvirtd.socket virt-guest-shutdown.target docker.service
 
 [Service]
 Type=simple
@@ -15,7 +15,7 @@ ProtectHome=yes
 ProtectSystem=yes
 Restart=on-failure
 RestartSec=5
-TimeoutStopSec=30
+TimeoutStopSec=240
 KillMode=mixed
 
 [Install]

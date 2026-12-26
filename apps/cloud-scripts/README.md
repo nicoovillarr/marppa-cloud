@@ -522,7 +522,9 @@ for minutes. Read the app's own log line instead.
 
 ### dnsmasq
 
-Zone DHCP/DNS is written as drop-ins in `/etc/dnsmasq.d`, one file per zone.
+Zone DHCP/DNS is written as drop-ins in `/etc/dnsmasq.d`, one file per zone. The boot unit
+stays disabled: dnsmasq binds to the zone bridges and fails if it starts before they have an
+address, so the app waits for them and starts it on every boot.
 
 ```bash
 # The app starts/restarts dnsmasq itself; it must not fight with the boot unit
@@ -574,6 +576,8 @@ process refuses to boot with a list of what is wrong.
 | `HOST_METRICS_INTERVAL_MS` | no | How often `HostMetricsSampler` samples live host usage. Default `60000`. |
 | `HOST_METRICS_RETENTION_HOURS` | no | How long a host keeps its samples before they are pruned. Default `168` (7 days). |
 | `DRIFT_CHECK_INTERVAL_MS` | no | How often the drift reconciler compares the DB against the host's real state. Default `30000`. |
+| `HOST_RESTORE_WORKER_STAGGER_MS` | no | Pause between VM starts when restoring after a host reboot. Default `5000`. |
+| `HOST_RESTORE_RETRY_DELAY_MS` | no | Pause between attempts of a failed restore. Default `10000`. |
 | `ATOM_VOLUME_GROUP` | no | LVM volume group atom volumes are carved from. Default `vg_data`. |
 | `ATOM_CERT_ROOT` | no | Directory `marppa-cert-sync.service` delivers certificates to. Default `/etc/marppa/certs`. |
 | `ATOM_CERT_DOMAIN` | no | Domain whose certificate atoms get. Required only once an image declares a `certMountPoint`; starting such an atom without it fails. |
@@ -987,6 +991,23 @@ the result has to be indistinguishable from a regular stop, which also leaves th
 `ACTIVE`. Marking the node `INACTIVE` as well used to make the next `WORKER_START` fail
 the backend's "node must be ACTIVE" check, forcing a `NODE_START` first that re-applied
 state which had never gone away.
+
+### Host reboots
+
+`sudo reboot` is all a maintenance window needs; nobody has to stop anything from the UI.
+
+- **Going down.** On `SIGTERM` the app asks systemd whether the whole host is stopping. If it
+  is, it stops every `w-*` VM (ACPI shutdown, 60 s) and then every atom (`docker stop`, 60 s),
+  leaving their rows `ACTIVE`. A plain service restart, such as a deploy, touches neither. The
+  unit is ordered after libvirt and Docker so both are still up while this runs.
+- **Coming up.** `HostRestoreService` starts dnsmasq, then every atom and finally every VM whose
+  row is `ACTIVE` but is not running. `DriftReconciler` waits for it: comparing earlier would
+  read a rebooted host as a mass crash and mark everything `INACTIVE`. Whatever still fails
+  after 3 attempts is logged and falls through to the reconciler, which leaves it `INACTIVE`
+  and startable.
+
+A power cut takes the same path up. Do not set libvirt `autostart` on `w-*` domains: a VM the
+customer stopped would boot and be powered off by the reconciler.
 
 Host-side removals follow one contract: **absent is success, but never silent.** Every
 teardown step records into a `TeardownReport` (`removed` / `absent` / `kept`), which the

@@ -14,15 +14,13 @@ import { MESH_SERVICE_TOKEN, MeshService } from '@/mesh/domain/services/MeshServ
 import { HIVE_SERVICE_TOKEN, HiveService } from '../domain/services/HiveService';
 import { PrismaService } from '@/shared/infrastructure/services/PrismaService';
 import { Inject } from '@/decorators/Inject';
+import { WorkerLauncher } from './WorkerLauncher';
 import { getEventStates } from '@/shared/domain/EventStateMachine';
 
 const STATES = getEventStates(EventType.WORKER_START);
 
 /** Poll cadence while waiting for the VM's first boot. */
 const CONNECTIVITY_POLL_MS = 5_000;
-/** How long a vnet may take to appear after `virsh start`. */
-const VNET_TIMEOUT_MS = 30_000;
-const VNET_POLL_MS = 2_000;
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -42,31 +40,14 @@ export class WorkerStartProcessor implements IEventProcessor {
 
     @Inject(MESH_SERVICE_TOKEN)
     private readonly meshService: MeshService,
+
+    private readonly launcher: WorkerLauncher,
   ) {}
 
   /** Boot budget for a worker's first boot, in ms. */
   private get bootTimeoutMs(): number {
     const configured = Number(process.env.WORKER_BOOT_TIMEOUT_MS);
     return Number.isFinite(configured) && configured >= 0 ? configured : 180_000;
-  }
-
-  /**
-   * The vnet only exists once QEMU has attached the tap device, which lags
-   * `virsh start` slightly.
-   */
-  private async waitForVnet(
-    workerId: string,
-    zoneId: string,
-  ): Promise<string | null> {
-    const deadline = Date.now() + VNET_TIMEOUT_MS;
-
-    for (;;) {
-      const vnet = await this.hiveService.getWorkerVnet(workerId, zoneId);
-      if (vnet) return vnet;
-      if (Date.now() >= deadline) return null;
-
-      await sleep(VNET_POLL_MS);
-    }
   }
 
   private async waitForConnectivity(ip: string): Promise<boolean> {
@@ -136,12 +117,7 @@ export class WorkerStartProcessor implements IEventProcessor {
 
       await updateWorkerStatus(STATES.work);
 
-      await this.hiveService.startWorker(worker.id);
-
-      const vnet = await this.waitForVnet(worker.id, worker.node.zoneId);
-      if (!vnet) throw new Error(`VNet not found for worker ID: ${worker.id}`);
-
-      await this.meshService.linkVnetToBridge(vnet, worker.node.zoneId);
+      await this.launcher.launch(worker.id, worker.node.zoneId);
 
       // A cloud image needs 30-60s to finish its first boot, so a single check a
       // few seconds after `virsh start` always failed. Poll until the boot

@@ -6,9 +6,13 @@ const fsPromises = fs.promises;
 import path from 'path';
 import os from 'os';
 import { IPHelper } from '@/libs/IPHelper';
+import { sleep } from '@/libs/sleep';
 import { MeshService } from '../../domain/services/MeshService';
 import { Injectable } from '@/decorators/Injectable';
 import { PortConflictError } from '../../domain/errors/PortConflictError';
+
+const ZONE_ADDRESS_TIMEOUT_MS = 60_000;
+const ZONE_ADDRESS_POLL_MS = 1_000;
 
 @Injectable()
 export class LinuxMeshService extends MeshService {
@@ -1109,6 +1113,33 @@ dhcp-range=${dhcpStart},${dhcpEnd},12h
     }
 
     return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
+  public async ensureDhcpRunning(): Promise<void> {
+    const zones = await this.listActiveZones();
+    if (zones.length === 0) return;
+
+    const deadline = Date.now() + ZONE_ADDRESS_TIMEOUT_MS;
+    let missing = await this.zonesWithoutAddress(zones);
+    while (missing.length > 0 && Date.now() < deadline) {
+      await sleep(ZONE_ADDRESS_POLL_MS);
+      missing = await this.zonesWithoutAddress(zones);
+    }
+
+    if (missing.length > 0) {
+      console.warn(`Starting dnsmasq without an address on: ${missing.join(', ')}`);
+    }
+
+    await Command.runCommand('sudo', ['systemctl', 'start', 'dnsmasq']);
+  }
+
+  private async zonesWithoutAddress(zones: string[]): Promise<string[]> {
+    const output = await Command.runCommand('ip', ['-o', '-4', 'addr', 'show']);
+    const addressed = new Set(
+      [...output.matchAll(/^\d+:\s+(\S+)\s+inet\s/gm)].map(([, device]) => device),
+    );
+
+    return zones.filter((zone) => !addressed.has(zone));
   }
 
   public async listActiveZones() {

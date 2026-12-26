@@ -2,6 +2,7 @@ import { Module } from '@/decorators/Module';
 import { SharedModule } from '@/shared/SharedModule';
 import { EventModule } from '@/event/EventModule';
 import { AtomCreateProcessor } from './application/AtomCreateProcessor';
+import { AtomLauncher } from './application/AtomLauncher';
 import { AtomStartProcessor } from './application/AtomStartProcessor';
 import { AtomTerminateProcessor } from './application/AtomTerminateProcessor';
 import { AtomDeleteProcessor } from './application/AtomDeleteProcessor';
@@ -20,6 +21,7 @@ const useStubs = process.env.USE_STUBS === 'true';
   imports: [SharedModule, EventModule, MeshModule],
   providers: [
     AtomVolumeTransitionService,
+    AtomLauncher,
     {
       provide: NUCLEUS_SERVICE_TOKEN,
       useClass: useStubs ? StubNucleusService : DockerNucleusService,
@@ -34,6 +36,6 @@ const useStubs = process.env.USE_STUBS === 'true';
     AtomVolumeDeleteProcessor,
     AtomVolumeResizeProcessor,
   ],
-  exports: [NUCLEUS_SERVICE_TOKEN],
+  exports: [NUCLEUS_SERVICE_TOKEN, AtomLauncher],
 })
 export class NucleusModule {}
