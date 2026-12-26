@@ -392,7 +392,10 @@ export class LinuxOrbitService extends OrbitService {
       .sort((a, b) => b.priority - a.priority)
       .flatMap((t) => this.buildTransponderRoute(t));
 
-    const lines = [`${this.sanitizeServerName(portal.address)} {`];
+    const lines = [
+      `${this.sanitizeServerName(portal.address)} {`,
+      '\timport access_log',
+    ];
 
     if (portal.enableCompression) lines.push('\tencode gzip zstd');
     if (portal.corsEnabled) lines.push('\theader Access-Control-Allow-Origin *');

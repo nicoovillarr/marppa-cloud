@@ -1,4 +1,32 @@
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>uri regexp "\?.*" "?REDACTED"
+			}
+		}
+	}
+}
+
+(access_log) {
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>uri regexp "\?.*" "?REDACTED"
+			}
+		}
+	}
+}
+
 ws.cloud.marppa.com {
+	import access_log
+
 	@ws {
 		header Connection *Upgrade*
 		header Upgrade websocket
@@ -12,6 +40,8 @@ ws.cloud.marppa.com {
 }
 
 host.cloud.marppa.com {
+	import access_log
+
 	redir https://cloud.marppa.com{uri}
 }
 

@@ -406,13 +406,17 @@ the include once:
 ```bash
 sudo mkdir -p /etc/caddy/sites
 
-# Append once, so the app's per-portal files get picked up
-grep -q 'import sites/\*.caddy' /etc/caddy/Caddyfile \
-  || echo 'import sites/*.caddy' | sudo tee -a /etc/caddy/Caddyfile
+sudo install -m 0644 -o root -g caddy deploy/Caddyfile /etc/caddy/Caddyfile
 
 sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
+
+Every portal imports the `access_log` snippet defined in that `Caddyfile`; without it
+Caddy rejects the portal. Access and error logs go to the journal (`journalctl -u caddy`)
+with headers dropped and query strings redacted. Do not point them at a file: the app runs
+`sudo caddy validate`, which would create it as root and leave Caddy unable to write it.
+Existing portals only pick up a template change the next time they are saved.
 
 TLS is Caddy's automatic ACME: certificates are requested and renewed on their own, so
 portals carry no certificate paths. The host must be reachable on 80 and 443 from the

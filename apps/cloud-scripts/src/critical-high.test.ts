@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { EventResourceRole, EventType, ResourceStatus, StorageMedia } from '@marppa-cloud/db';
 import { AbortError } from '@/event/domain/errors/AbortError';
 import { EventWorker } from '@/event/application/EventWorker';
@@ -569,6 +571,23 @@ test('a Caddy config Caddy rejects is rolled back instead of left behind', async
 
   assert.equal(writes.length, 2, 'the file is written and then withdrawn');
   assert.equal(writes[1].content, null, 'a portal with no previous config leaves none');
+});
+
+test('every generated portal imports the access log snippet the Caddyfile defines', () => {
+  const service = new LinuxOrbitService({} as any);
+  const caddyfile = readFileSync(join(__dirname, '../deploy/Caddyfile'), 'utf8');
+
+  const site: string = (service as any).buildCaddySite(
+    { id: 'p-1', address: 'app.marppa.com' },
+    [],
+  );
+
+  assert.match(site, /^app\.marppa\.com \{\n\timport access_log\n/);
+  assert.ok(
+    caddyfile.indexOf('(access_log) {') < caddyfile.indexOf('import sites/*.caddy'),
+    'the snippet must be defined before the portals that import it',
+  );
+  assert.ok(caddyfile.includes('(access_log) {'));
 });
 
 test('a rejected update restores the previous Caddy config', async () => {
