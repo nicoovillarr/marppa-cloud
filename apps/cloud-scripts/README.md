@@ -999,7 +999,9 @@ state which had never gone away.
 - **Going down.** On `SIGTERM` the app asks systemd whether the whole host is stopping. If it
   is, it stops every `w-*` VM (ACPI shutdown, 60 s) and then every atom (`docker stop`, 60 s),
   leaving their rows `ACTIVE`. A plain service restart, such as a deploy, touches neither. The
-  unit is ordered after libvirt and Docker so both are still up while this runs.
+  unit is ordered after D-Bus, libvirt and Docker so they are still up while this runs. The
+  question goes through `sudo` because root reaches systemd over its private socket; an
+  unprivileged `systemctl` goes through D-Bus, which hangs during a shutdown.
 - **Coming up.** `HostRestoreService` starts dnsmasq, then every atom and finally every VM whose
   row is `ACTIVE` but is not running. `DriftReconciler` waits for it: comparing earlier would
   read a rebooted host as a mass crash and mark everything `INACTIVE`. Whatever still fails

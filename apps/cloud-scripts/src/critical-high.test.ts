@@ -1043,7 +1043,17 @@ test('a host shutdown stops managed workers before atoms and survives a failure'
 test('only a stopping host counts as a host shutdown', async () => {
   const service = new HostShutdownService(silentLogger as any, {} as any, {} as any);
 
-  assert.equal(await withCommandStub(async () => 'stopping\n', () => service.isHostStopping()), true);
+  const commands: string[] = [];
+  const stopping = await withCommandStub(
+    async (cmd, args) => {
+      commands.push([cmd, ...args].join(' '));
+      return 'stopping\n';
+    },
+    () => service.isHostStopping(),
+  );
+
+  assert.equal(stopping, true);
+  assert.deepEqual(commands, ['sudo systemctl show --property=SystemState --value']);
   assert.equal(await withCommandStub(async () => 'running\n', () => service.isHostStopping()), false);
   assert.equal(
     await withCommandStub(async () => { throw new Error('no bus'); }, () => service.isHostStopping()),
