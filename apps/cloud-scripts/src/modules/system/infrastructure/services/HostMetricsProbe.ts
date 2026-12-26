@@ -128,7 +128,7 @@ export class HostMetricsProbe {
 
   private async readFilesystems(): Promise<FilesystemReading[]> {
     const output = await Command.runCommand('findmnt', [
-      '--list', '--noheadings', '--bytes', '--pairs',
+      '--noheadings', '--bytes', '--pairs',
       '--output', 'TARGET,SOURCE,FSTYPE,SIZE,USED',
     ]);
 

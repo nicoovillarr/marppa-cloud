@@ -57,6 +57,8 @@ export abstract class NucleusService {
 
   abstract stopAtom(id: string): Promise<boolean>;
 
+  abstract haltAtom(id: string): Promise<void>;
+
   abstract deleteAtom(id: string): Promise<boolean>;
 
   abstract isAtomRunning(id: string): Promise<boolean>;

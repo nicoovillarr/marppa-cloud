@@ -4,6 +4,8 @@ export abstract class MeshService {
   abstract getIpList(cidr: string): Promise<string[]>;
   
   abstract restartServices(): Promise<void>;
+
+  abstract ensureDhcpRunning(): Promise<void>;
   
   abstract createZone(cidr: string, bridgeName: string, gatewayIp: string | null): Promise<void>;
   

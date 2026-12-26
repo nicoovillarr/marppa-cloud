@@ -44,6 +44,11 @@ export class StubNucleusService extends NucleusService {
     return this.running.delete(id);
   }
 
+  public async haltAtom(id: string): Promise<void> {
+    console.log(`[STUB] haltAtom: ${id}`);
+    this.running.delete(id);
+  }
+
   public async deleteAtom(id: string): Promise<boolean> {
     console.log(`[STUB] deleteAtom: ${id}`);
     return this.running.delete(id);

@@ -25,7 +25,9 @@ export function useMeshRealtime() {
       const zones = useZoneStore.getState().zones;
       const knownZone = zoneId && zones.some((z) => z.id === zoneId);
 
-      if (type === "UPDATED" && zoneId && status && knownZone) {
+      const wasDeleted = status === ResourceStatus.DELETED;
+
+      if (type === "UPDATED" && zoneId && status && knownZone && !wasDeleted) {
         setZones(
           zones.map((z) => (z.id === zoneId ? { ...z, status } : z)),
         );

@@ -38,6 +38,7 @@ const SAFE_MOUNT_POINT = /^\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 const SAFE_CERT_DOMAIN = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 
 const ATOM_VOLUME_DATA_DIR = 'data';
+const ATOM_STOP_TIMEOUT_SECONDS = 60;
 const DEFAULT_CERT_ROOT = '/etc/marppa/certs';
 
 /**
@@ -154,9 +155,16 @@ export class DockerNucleusService extends NucleusService {
       return false;
     }
 
+    await this.haltAtom(atomId);
     await this.docker(['rm', '--force', '--volumes', atomId]);
 
     return true;
+  }
+
+  public async haltAtom(id: string): Promise<void> {
+    const atomId = this.assertAtomId(id);
+
+    await this.docker(['stop', '--time', String(ATOM_STOP_TIMEOUT_SECONDS), atomId]);
   }
 
   /**
@@ -196,6 +204,7 @@ export class DockerNucleusService extends NucleusService {
 
     for (const orphan of orphans) {
       console.log(`Removing orphan atom container ${orphan}`);
+      await this.haltAtom(orphan);
       await this.docker(['rm', '--force', orphan]);
     }
 

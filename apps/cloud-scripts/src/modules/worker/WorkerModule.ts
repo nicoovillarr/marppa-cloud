@@ -10,6 +10,7 @@ import { WorkerTerminateProcessor } from './application/WorkerTerminateProcessor
 import { WorkerDeleteProcessor } from './application/WorkerDeleteProcessor';
 import { WorkerImageCreateProcessor } from './application/WorkerImageCreateProcessor';
 import { WorkerDiskTransitionService } from './application/WorkerDiskTransitionService';
+import { WorkerLauncher } from './application/WorkerLauncher';
 import { WorkerDiskCreateProcessor } from './application/WorkerDiskCreateProcessor';
 import { WorkerDiskAttachProcessor } from './application/WorkerDiskAttachProcessor';
 import { WorkerDiskDetachProcessor } from './application/WorkerDiskDetachProcessor';
@@ -29,6 +30,7 @@ const useStubs = process.env.USE_STUBS === 'true';
       useClass: useStubs ? StubHiveService : LinuxHiveService,
     },
     WorkerDiskTransitionService,
+    WorkerLauncher,
   ],
   processors: [
     WorkerCreateProcessor,
@@ -44,6 +46,6 @@ const useStubs = process.env.USE_STUBS === 'true';
     WorkerDiskDetachProcessor,
     WorkerDiskDeleteProcessor,
   ],
-  exports: [HIVE_SERVICE_TOKEN],
+  exports: [HIVE_SERVICE_TOKEN, WorkerLauncher],
 })
 export class WorkerModule {}

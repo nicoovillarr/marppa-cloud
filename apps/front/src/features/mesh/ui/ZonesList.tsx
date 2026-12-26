@@ -70,6 +70,7 @@ export function ZonesList() {
   const {
     zones,
     fetchZones,
+    deleteZone,
     stopZone,
     startZone,
   } = useZone();
@@ -112,15 +113,36 @@ export function ZonesList() {
     });
   };
 
+  const onDelete = (zone: ZoneWithNodes) => {
+    showDialog({
+      type: "confirm",
+      title: "Delete Zone",
+      description:
+        "Permanently delete this zone. This cannot be undone. Unassign all of its nodes first.",
+      confirmText: "Delete",
+      confirmButtonStyle: "danger",
+      onConfirm: async () => {
+        const ok = await deleteZone(zone.id);
+        if (ok) {
+          toast.success("Zone deletion queued");
+          fetchZones();
+        } else {
+          toast.error("Failed to delete zone");
+        }
+      },
+    });
+  };
+
   const contextMenuGroups = (zone: ZoneWithNodes) => {
-    const canStart =
+    const isTornDown =
       zone.status === ResourceStatus.INACTIVE ||
       zone.status === ResourceStatus.FAILED;
     const canStop = zone.status === ResourceStatus.ACTIVE;
 
     return [
-      ...(canStart ? [{ label: "Start", action: () => onStart(zone) }] : []),
+      ...(isTornDown ? [{ label: "Start", action: () => onStart(zone) }] : []),
       ...(canStop ? [{ label: "Stop", action: () => onStop(zone) }] : []),
+      ...(isTornDown ? [{ label: "Delete", action: () => onDelete(zone) }] : []),
     ];
   };
 

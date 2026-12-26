@@ -7,6 +7,7 @@ import { PrismaService } from '@/shared/infrastructure/services/PrismaService';
 import { WebSocketServer } from '@/shared/infrastructure/http/WebSocketServer';
 import { HIVE_SERVICE_TOKEN, HiveService } from '@/worker/domain/services/HiveService';
 import { NUCLEUS_SERVICE_TOKEN, NucleusService } from '@/nucleus/domain/services/NucleusService';
+import { HostRestoreService } from './HostRestoreService';
 import { EVENT_STATE_MACHINE, STABLE_STATUSES, TRANSITION_STATUSES } from '@marppa-cloud/api-types';
 
 const SETTLED_STATES = STABLE_STATUSES as unknown as ResourceStatus[];
@@ -26,6 +27,8 @@ const COMMAND_EVENT_TYPES = Object.keys(EVENT_STATE_MACHINE);
 @Injectable()
 export class DriftReconciler implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
+  private stopped = false;
+  private currentRun: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -37,6 +40,8 @@ export class DriftReconciler implements OnModuleInit, OnModuleDestroy {
 
     @Inject(NUCLEUS_SERVICE_TOKEN)
     private readonly nucleusService: NucleusService,
+
+    private readonly hostRestore: HostRestoreService,
   ) {}
 
   private get intervalMs(): number {
@@ -46,30 +51,45 @@ export class DriftReconciler implements OnModuleInit, OnModuleDestroy {
 
   public onModuleInit(): void {
     const loop = async () => {
+      await this.hostRestore.whenSettled();
+      if (this.stopped) return;
+
       const started = Date.now();
 
       try {
         await this.reconcileWorkers();
         await this.reconcileAtoms();
-        await this.releaseStuckResources();
+        if (!this.stopped) await this.releaseStuckResources();
       } catch (err) {
         this.logger.error(`[DriftReconciler] Error: ${String(err)}`);
       }
 
+      if (this.stopped) return;
+
       const elapsed = Date.now() - started;
       const remaining = this.intervalMs - elapsed;
-      this.timer = setTimeout(loop, remaining > 0 ? remaining : 0);
+      this.timer = setTimeout(run, remaining > 0 ? remaining : 0);
     };
 
-    loop().catch((err) => this.logger.error(`[DriftReconciler] Loop crashed: ${String(err)}`));
+    const run = () => {
+      this.currentRun = loop().catch((err) =>
+        this.logger.error(`[DriftReconciler] Loop crashed: ${String(err)}`),
+      );
+    };
+
+    run();
     this.logger.info('[DriftReconciler] Started');
   }
 
-  public onModuleDestroy(): void {
+  public async onModuleDestroy(): Promise<void> {
+    this.stopped = true;
+
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+
+    await this.currentRun;
   }
 
   private updatedBeforeGuard(): Date {
@@ -88,6 +108,8 @@ export class DriftReconciler implements OnModuleInit, OnModuleDestroy {
     const runningSet = new Set(running);
 
     for (const worker of rows) {
+      if (this.stopped) return;
+
       const isRunning = runningSet.has(worker.id);
 
       if (worker.status === ResourceStatus.ACTIVE && !isRunning) {
@@ -122,6 +144,8 @@ export class DriftReconciler implements OnModuleInit, OnModuleDestroy {
     const runningSet = new Set(running);
 
     for (const atom of rows) {
+      if (this.stopped) return;
+
       const isRunning = runningSet.has(atom.id);
 
       if (atom.status === ResourceStatus.ACTIVE && !isRunning) {

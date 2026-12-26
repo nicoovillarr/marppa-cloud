@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { EventResourceRole, EventType, ResourceStatus, StorageMedia } from '@marppa-cloud/db';
 import { AbortError } from '@/event/domain/errors/AbortError';
 import { EventWorker } from '@/event/application/EventWorker';
 import { LinuxOrbitService } from '@/orbit/infrastructure/services/LinuxOrbitService';
 import { LinuxHiveService } from '@/worker/infrastructure/LinuxHiveService';
 import { WorkerStartProcessor } from '@/worker/application/WorkerStartProcessor';
+import { WorkerLauncher } from '@/worker/application/WorkerLauncher';
+import { HostRestoreService } from '@/system/application/HostRestoreService';
+import { HostShutdownService } from '@/system/application/HostShutdownService';
+import { DriftReconciler } from '@/system/application/DriftReconciler';
+import { DeleteProcessor } from '@/system/application/DeleteProcessor';
+import { LinuxMeshService } from '@/mesh/infrastructure/services/LinuxMeshService';
 import { Command } from '@/libs/Command';
 import { isValidSshPublicKey, eventJobId, signEventJob } from '@marppa-cloud/shared';
 import { AppContainer } from '@/libs/Container';
@@ -427,6 +435,7 @@ test('WorkerStartProcessor does not mark unreachable workers as ACTIVE', async (
     repository as any,
     hiveService as any,
     meshService as any,
+    new WorkerLauncher(hiveService as any, meshService as any),
   );
 
   const event = {
@@ -569,6 +578,23 @@ test('a Caddy config Caddy rejects is rolled back instead of left behind', async
 
   assert.equal(writes.length, 2, 'the file is written and then withdrawn');
   assert.equal(writes[1].content, null, 'a portal with no previous config leaves none');
+});
+
+test('every generated portal imports the access log snippet the Caddyfile defines', () => {
+  const service = new LinuxOrbitService({} as any);
+  const caddyfile = readFileSync(join(__dirname, '../deploy/Caddyfile'), 'utf8');
+
+  const site: string = (service as any).buildCaddySite(
+    { id: 'p-1', address: 'app.marppa.com' },
+    [],
+  );
+
+  assert.match(site, /^app\.marppa\.com \{\n\timport access_log\n/);
+  assert.ok(
+    caddyfile.indexOf('(access_log) {') < caddyfile.indexOf('import sites/*.caddy'),
+    'the snippet must be defined before the portals that import it',
+  );
+  assert.ok(caddyfile.includes('(access_log) {'));
 });
 
 test('a rejected update restores the previous Caddy config', async () => {
@@ -828,4 +854,265 @@ test('HostMetrics lists each block-device filesystem once and skips container mo
     ],
   );
   assert.equal(filesystems[1].usedBytes, 65498251264);
+});
+
+const silentLogger = {
+  info: () => undefined,
+  log: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+async function withCommandStub<T>(
+  stub: (cmd: string, args: string[]) => Promise<string>,
+  action: () => Promise<T>,
+): Promise<T> {
+  const original = Command.runCommand;
+  Command.runCommand = ((cmd: string, args: string[] = []) => stub(cmd, args)) as typeof Command.runCommand;
+
+  try {
+    return await action();
+  } finally {
+    Command.runCommand = original;
+  }
+}
+
+function hostRestoreFixture(overrides: {
+  activeAtoms?: string[];
+  activeWorkers?: string[];
+  runningAtoms?: string[];
+  runningWorkers?: string[];
+  launchWorker?: (id: string) => Promise<void>;
+  isStillActive?: (id: string) => boolean;
+}) {
+  process.env.HOST_RESTORE_RETRY_DELAY_MS = '0';
+  process.env.HOST_RESTORE_WORKER_STAGGER_MS = '0';
+
+  const steps: string[] = [];
+  const isStillActive = overrides.isStillActive ?? (() => true);
+  const prisma = {
+    atom: {
+      findMany: async () => (overrides.activeAtoms ?? []).map((id) => ({ id })),
+      findFirst: async ({ where }: any) => (isStillActive(where.id) ? { id: where.id } : null),
+    },
+    worker: {
+      findMany: async () => (overrides.activeWorkers ?? []).map((id) => ({ id })),
+      findFirst: async ({ where }: any) =>
+        isStillActive(where.id) ? { node: { zoneId: 'z-1' } } : null,
+    },
+  };
+
+  const service = new HostRestoreService(
+    prisma as any,
+    silentLogger as any,
+    { getRunningWorkers: async () => overrides.runningWorkers ?? [] } as any,
+    { getRunningAtoms: async () => overrides.runningAtoms ?? [] } as any,
+    { ensureDhcpRunning: async () => { steps.push('dhcp'); } } as any,
+    {
+      launch: async (id: string) => {
+        steps.push(id);
+        await overrides.launchWorker?.(id);
+      },
+    } as any,
+    {
+      assertLaunchable: async () => undefined,
+      launch: async (atom: { id: string }) => { steps.push(atom.id); },
+    } as any,
+  );
+
+  return { service, steps };
+}
+
+test('a rebooted host restores DHCP, then atoms, then workers, skipping what already runs', async () => {
+  const { service, steps } = hostRestoreFixture({
+    activeAtoms: ['a-1', 'a-2'],
+    activeWorkers: ['w-1', 'w-2'],
+    runningAtoms: ['a-1'],
+    runningWorkers: ['w-2'],
+  });
+
+  service.onModuleInit();
+  await service.whenSettled();
+
+  assert.deepEqual(steps, ['dhcp', 'a-2', 'w-1']);
+});
+
+test('a worker that cannot be restored is retried and does not block the next one', async () => {
+  const { service, steps } = hostRestoreFixture({
+    activeWorkers: ['w-1', 'w-2'],
+    launchWorker: async (id) => {
+      if (id === 'w-1') throw new Error('not enough memory');
+    },
+  });
+
+  service.onModuleInit();
+  await service.whenSettled();
+
+  assert.deepEqual(steps, ['dhcp', 'w-1', 'w-1', 'w-1', 'w-2']);
+});
+
+test('a resource stopped by its owner during the restore is left alone', async () => {
+  const { service, steps } = hostRestoreFixture({
+    activeAtoms: ['a-1'],
+    activeWorkers: ['w-1'],
+    isStillActive: (id) => id !== 'w-1',
+  });
+
+  service.onModuleInit();
+  await service.whenSettled();
+
+  assert.deepEqual(steps, ['dhcp', 'a-1']);
+});
+
+test('DriftReconciler does not compare against the host until the restore settles', async () => {
+  let settle: () => void = () => undefined;
+  let comparisons = 0;
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  const reconciler = new DriftReconciler(
+    {} as any,
+    {} as any,
+    silentLogger as any,
+    {} as any,
+    {} as any,
+    { whenSettled: () => settled } as any,
+  );
+  (reconciler as any).reconcileWorkers = async () => { comparisons += 1; };
+  (reconciler as any).reconcileAtoms = async () => undefined;
+  (reconciler as any).releaseStuckResources = async () => undefined;
+
+  reconciler.onModuleInit();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(comparisons, 0);
+
+  settle();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await reconciler.onModuleDestroy();
+  assert.equal(comparisons, 1);
+});
+
+test('DriftReconciler stops marking rows once it is being destroyed', async () => {
+  const updates: string[] = [];
+  let releaseList: (names: string[]) => void = () => undefined;
+  const runningWorkers = new Promise<string[]>((resolve) => { releaseList = resolve; });
+  const reconciler = new DriftReconciler(
+    {
+      worker: {
+        findMany: async () => [{ id: 'w-1', status: ResourceStatus.ACTIVE, ownerId: 'c-1' }],
+        update: async ({ where }: any) => { updates.push(where.id); },
+      },
+      atom: { findMany: async () => [] },
+    } as any,
+    { sendWorkerMessage: () => undefined } as any,
+    silentLogger as any,
+    { getRunningWorkers: () => runningWorkers } as any,
+    { getRunningAtoms: async () => [] } as any,
+    { whenSettled: async () => undefined } as any,
+  );
+
+  reconciler.onModuleInit();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const destroyed = reconciler.onModuleDestroy();
+  releaseList([]);
+  await destroyed;
+
+  assert.deepEqual(updates, []);
+});
+
+test('a host shutdown stops managed workers before atoms and survives a failure', async () => {
+  const stopped: string[] = [];
+  const service = new HostShutdownService(
+    silentLogger as any,
+    {
+      getRunningWorkers: async () => ['w-1', 'personal-vm', 'w-2'],
+      stopWorker: async (id: string) => {
+        if (id === 'w-1') throw new Error('libvirt went away');
+        stopped.push(id);
+      },
+    } as any,
+    {
+      getRunningAtoms: async () => ['a-1'],
+      haltAtom: async (id: string) => { stopped.push(id); },
+    } as any,
+  );
+
+  await service.stopGuests();
+
+  assert.deepEqual(stopped, ['w-2', 'a-1']);
+});
+
+test('only a stopping host counts as a host shutdown', async () => {
+  const service = new HostShutdownService(silentLogger as any, {} as any, {} as any);
+
+  assert.equal(await withCommandStub(async () => 'stopping\n', () => service.isHostStopping()), true);
+  assert.equal(await withCommandStub(async () => 'running\n', () => service.isHostStopping()), false);
+  assert.equal(
+    await withCommandStub(async () => { throw new Error('no bus'); }, () => service.isHostStopping()),
+    false,
+  );
+});
+
+test('stopping an atom lets it exit before its container is removed', async () => {
+  const commands: string[] = [];
+
+  await withCommandStub(
+    async (_cmd, args) => {
+      commands.push(args.join(' '));
+      return args.includes('ps') ? 'abc123' : '';
+    },
+    () => new DockerNucleusService().stopAtom('a-1'),
+  );
+
+  const stop = commands.findIndex((command) => command.includes('stop --time 60 a-1'));
+  const remove = commands.findIndex((command) => command.includes('rm --force --volumes a-1'));
+  assert.ok(stop >= 0);
+  assert.ok(remove > stop);
+});
+
+test('dnsmasq starts only after every zone bridge has an address', async () => {
+  const service = new LinuxMeshService();
+  (service as any).listActiveZones = async () => ['z-1ef510', 'z-50f62d'];
+  const commands: string[] = [];
+  const partial = '1: lo    inet 127.0.0.1/8 scope host lo\n4: z-1ef510    inet 10.0.0.9/29 scope global z-1ef510';
+  const complete = `${partial}\n5: z-50f62d    inet 10.0.0.33/29 scope global z-50f62d`;
+  let reads = 0;
+
+  await withCommandStub(
+    async (cmd, args) => {
+      commands.push([cmd, ...args].join(' '));
+      if (cmd !== 'ip') return '';
+      reads += 1;
+      return reads === 1 ? partial : complete;
+    },
+    () => service.ensureDhcpRunning(),
+  );
+
+  assert.equal(reads, 2);
+  assert.equal(commands.at(-1), 'sudo systemctl start dnsmasq');
+});
+
+test('a table that cannot be cleaned does not stop the ones after it', async () => {
+  const statements: string[] = [];
+  const processor = new DeleteProcessor(
+    {
+      $queryRawUnsafe: async () => [{ table_name: 'Portal' }, { table_name: 'WorkerDisk' }],
+      $executeRaw: async (parts: TemplateStringsArray, ...values: any[]) => {
+        const statement = parts.reduce(
+          (sql, part, index) => sql + part + (values[index]?.sql ?? '?'), '',
+        );
+        statements.push(statement);
+        if (statement.includes('DELETE FROM "Portal"')) throw new Error('foreign key');
+        return 0;
+      },
+    } as any,
+    60_000,
+    silentLogger as any,
+  );
+
+  processor.onModuleInit();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  processor.onModuleDestroy();
+
+  assert.match(statements[0], /DELETE FROM "Transponder"\s+USING "Portal"/);
+  assert.match(statements[1], /DELETE FROM "Portal"/);
+  assert.match(statements[2], /DELETE FROM "WorkerDisk"/);
 });
