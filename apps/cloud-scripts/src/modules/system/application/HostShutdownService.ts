@@ -5,7 +5,7 @@ import { LoggerService } from '@/shared/infrastructure/services/LoggerService';
 import { HIVE_SERVICE_TOKEN, HiveService } from '@/worker/domain/services/HiveService';
 import { NUCLEUS_SERVICE_TOKEN, NucleusService } from '@/nucleus/domain/services/NucleusService';
 
-const HOST_STATE_TIMEOUT_MS = 5_000;
+const HOST_STATE_TIMEOUT_MS = 15_000;
 const MANAGED_WORKER = /^w-[a-z0-9]+$/;
 
 @Injectable()
@@ -22,9 +22,10 @@ export class HostShutdownService {
 
   public async isHostStopping(): Promise<boolean> {
     try {
-      const state = await Command.runCommand('systemctl', [
-        'show', '--property=SystemState', '--value',
+      const state = await Command.runCommand('sudo', [
+        'systemctl', 'show', '--property=SystemState', '--value',
       ], false, HOST_STATE_TIMEOUT_MS);
+      this.logger.info(`[HostShutdown] Host state: ${state.trim()}`);
       return state.trim() === 'stopping';
     } catch (err) {
       this.logger.warn(`[HostShutdown] Could not read the host state: ${String(err)}`);

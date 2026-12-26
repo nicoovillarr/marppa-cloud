@@ -1,6 +1,6 @@
 [Unit]
 Description=Marppa Cloud Scripts (infrastructure event worker + WS server)
-After=network-online.target systemd-networkd.service libvirtd.socket libvirtd.service libvirt-guests.service virt-guest-shutdown.target docker.service
+After=network-online.target dbus.service systemd-networkd.service libvirtd.socket libvirtd.service libvirt-guests.service virt-guest-shutdown.target docker.service
 Wants=network-online.target libvirtd.socket virt-guest-shutdown.target docker.service
 
 [Service]
